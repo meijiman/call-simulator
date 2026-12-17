@@ -3,9 +3,45 @@ import Combine
 
 @MainActor
 final class AudioController: NSObject, ObservableObject {
+    struct InputOption: Identifiable, Hashable {
+        let id: String
+        let name: String
+    }
+
+    enum RecordingFormat: String, CaseIterable, Identifiable {
+        case caf
+        case wav
+
+        var id: String { rawValue }
+        var title: String { rawValue.uppercased() }
+    }
+
+    enum RecordingQuality: String, CaseIterable, Identifiable {
+        case standard
+        case high
+
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .standard: return "Standard (16-bit)"
+            case .high: return "High (32-bit float)"
+            }
+        }
+    }
+
     @Published private(set) var routeDescription = "Chưa kích hoạt audio"
     @Published private(set) var microphoneLevel: Float = 0
     @Published private(set) var statusDescription = "Audio chưa được CallKit kích hoạt"
+    @Published private(set) var isAudioActive = false
+    @Published private(set) var isRecording = false
+    @Published private(set) var recordingURL: URL?
+    @Published private(set) var recordingDescription = "Chưa có bản ghi"
+    @Published private(set) var availableInputs: [InputOption] = [InputOption(id: "automatic", name: "Automatic")]
+    @Published private(set) var preferredInputID: String
+    @Published private(set) var recordingEnabled: Bool
+    @Published private(set) var autoRecordEnabled: Bool
+    @Published private(set) var recordingFormat: RecordingFormat
+    @Published private(set) var recordingQuality: RecordingQuality
     @Published var isToneEnabled = true {
         didSet { updateToneVolume() }
     }
@@ -15,12 +51,30 @@ final class AudioController: NSObject, ObservableObject {
 
     private let engine = AVAudioEngine()
     private let toneNode = AVAudioPlayerNode()
+    private let recordingSink = RecordingSink()
     private var hasInputTap = false
     private var shouldBeActive = false
     private var isRestarting = false
     private var restartTask: Task<Void, Never>?
 
+    private enum SettingKey {
+        static let recordingEnabled = "recording.enabled"
+        static let autoRecordEnabled = "recording.auto"
+        static let preferredInputID = "recording.preferredInputID"
+        static let format = "recording.format"
+        static let quality = "recording.quality"
+    }
+
     override init() {
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: SettingKey.recordingEnabled) == nil {
+            defaults.set(true, forKey: SettingKey.recordingEnabled)
+        }
+        recordingEnabled = defaults.bool(forKey: SettingKey.recordingEnabled)
+        autoRecordEnabled = defaults.bool(forKey: SettingKey.autoRecordEnabled)
+        preferredInputID = defaults.string(forKey: SettingKey.preferredInputID) ?? "automatic"
+        recordingFormat = RecordingFormat(rawValue: defaults.string(forKey: SettingKey.format) ?? "caf") ?? .caf
+        recordingQuality = RecordingQuality(rawValue: defaults.string(forKey: SettingKey.quality) ?? "standard") ?? .standard
         super.init()
         engine.attach(toneNode)
         NotificationCenter.default.addObserver(
@@ -51,23 +105,37 @@ final class AudioController: NSObject, ObservableObject {
         try session.setCategory(
             .playAndRecord,
             mode: .voiceChat,
-            options: [.allowBluetooth, .allowBluetoothA2DP]
+            options: [.allowBluetoothHFP, .allowBluetoothA2DP]
         )
         try session.setPreferredSampleRate(48_000)
         try session.setPreferredIOBufferDuration(0.01)
+        refreshAvailableInputs()
         refreshRoute()
     }
 
     func activate() throws {
         let session = AVAudioSession.sharedInstance()
+        // Playback and call audio share one AVAudioSession. Always restore the
+        // call configuration so a previous recording playback route (notably
+        // Speaker) cannot leak into a new call.
+        try configureSession()
         try session.setActive(true)
+        try session.overrideOutputAudioPort(.none)
         shouldBeActive = true
+        refreshAvailableInputs()
+        try applyPreferredInput()
         try startEngine()
+        isAudioActive = true
         refreshRoute()
+        if recordingEnabled, autoRecordEnabled {
+            startRecording()
+        }
     }
 
     func deactivate() {
+        stopRecording()
         shouldBeActive = false
+        isAudioActive = false
         restartTask?.cancel()
         restartTask = nil
         toneNode.stop()
@@ -88,8 +156,97 @@ final class AudioController: NSObject, ObservableObject {
         scheduleEngineRestart()
     }
 
+    func startRecording() {
+        guard recordingEnabled else {
+            recordingDescription = "Recording đang bị tắt trong Settings"
+            return
+        }
+        guard engine.isRunning else {
+            recordingDescription = "Hãy nhận cuộc gọi trước khi thu âm"
+            return
+        }
+        let inputFormat = engine.inputNode.inputFormat(forBus: 0)
+        guard inputFormat.sampleRate > 0 else {
+            recordingDescription = "Không tìm thấy microphone input"
+            return
+        }
+
+        do {
+            let directory = try FileManager.default.url(
+                for: .documentDirectory,
+                in: .userDomainMask,
+                appropriateFor: nil,
+                create: true
+            )
+            let formatter = DateFormatter()
+            formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
+            let fileExtension = recordingFormat.rawValue
+            let url = directory.appendingPathComponent("Call-uplink_\(formatter.string(from: Date())).\(fileExtension)")
+            try recordingSink.start(
+                url: url,
+                format: inputFormat,
+                fileFormat: recordingFormat,
+                quality: recordingQuality
+            )
+            recordingURL = url
+            isRecording = true
+            recordingDescription = "Đang thu • \(currentInputName())"
+        } catch {
+            recordingDescription = "Lỗi thu âm: \(error.localizedDescription)"
+        }
+    }
+
+    func stopRecording() {
+        guard isRecording else { return }
+        recordingSink.stop()
+        isRecording = false
+        recordingDescription = "Đã lưu • \(recordingURL?.lastPathComponent ?? "bản ghi")"
+        if let recordingURL {
+            NotificationCenter.default.post(name: .recordingDidSave, object: recordingURL)
+        }
+    }
+
+    func setRecordingEnabled(_ enabled: Bool) {
+        recordingEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: SettingKey.recordingEnabled)
+        if !enabled { stopRecording() }
+    }
+
+    func setAutoRecordEnabled(_ enabled: Bool) {
+        autoRecordEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: SettingKey.autoRecordEnabled)
+    }
+
+    func setRecordingFormat(_ format: RecordingFormat) {
+        recordingFormat = format
+        UserDefaults.standard.set(format.rawValue, forKey: SettingKey.format)
+    }
+
+    func setRecordingQuality(_ quality: RecordingQuality) {
+        recordingQuality = quality
+        UserDefaults.standard.set(quality.rawValue, forKey: SettingKey.quality)
+    }
+
+    func setPreferredInput(_ id: String) {
+        preferredInputID = id
+        UserDefaults.standard.set(id, forKey: SettingKey.preferredInputID)
+        guard isAudioActive else { return }
+        do {
+            if isRecording { stopRecording() }
+            try applyPreferredInput()
+            refreshRoute()
+            scheduleEngineRestart()
+        } catch {
+            recordingDescription = "Không thể chọn input: \(error.localizedDescription)"
+        }
+    }
+
     private func scheduleEngineRestart() {
         guard shouldBeActive, !isRestarting else { return }
+        if isRecording {
+            stopRecording()
+            recordingDescription = "Đã dừng và lưu vì audio route thay đổi"
+        }
         restartTask?.cancel()
         statusDescription = "Đang cập nhật audio route…"
         restartTask = Task { @MainActor [weak self] in
@@ -131,7 +288,9 @@ final class AudioController: NSObject, ObservableObject {
         updateToneVolume()
 
         if inputFormat.sampleRate > 0, !hasInputTap {
+            let recordingSink = recordingSink
             input.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { [weak self] buffer, _ in
+                recordingSink.write(buffer)
                 guard let channel = buffer.floatChannelData?.pointee else { return }
                 let count = Int(buffer.frameLength)
                 guard count > 0 else { return }
@@ -172,6 +331,77 @@ final class AudioController: NSObject, ObservableObject {
         let inputs = route.inputs.map(\.portName).joined(separator: ", ")
         let outputs = route.outputs.map(\.portName).joined(separator: ", ")
         routeDescription = "In: \(inputs.isEmpty ? "—" : inputs) • Out: \(outputs.isEmpty ? "—" : outputs)"
+        refreshAvailableInputs()
+    }
+
+    private func currentInputName() -> String {
+        AVAudioSession.sharedInstance().currentRoute.inputs.first?.portName ?? "Microphone"
+    }
+
+    private func refreshAvailableInputs() {
+        let inputs = AVAudioSession.sharedInstance().availableInputs ?? []
+        var options = [InputOption(id: "automatic", name: "Automatic (theo audio route)")]
+        options.append(contentsOf: inputs.map { InputOption(id: $0.uid, name: $0.portName) })
+        availableInputs = options
+        if preferredInputID != "automatic", !options.contains(where: { $0.id == preferredInputID }) {
+            recordingDescription = "Input đã chọn chưa được kết nối; đang dùng Automatic"
+        }
+    }
+
+    private func applyPreferredInput() throws {
+        let session = AVAudioSession.sharedInstance()
+        guard preferredInputID != "automatic" else {
+            try session.setPreferredInput(nil)
+            return
+        }
+        guard let input = session.availableInputs?.first(where: { $0.uid == preferredInputID }) else {
+            try session.setPreferredInput(nil)
+            return
+        }
+        try session.setPreferredInput(input)
+    }
+}
+
+extension Notification.Name {
+    static let recordingDidSave = Notification.Name("CallSimulator.recordingDidSave")
+}
+
+private final class RecordingSink: @unchecked Sendable {
+    private let lock = NSLock()
+    private var file: AVAudioFile?
+
+    func start(
+        url: URL,
+        format: AVAudioFormat,
+        fileFormat: AudioController.RecordingFormat,
+        quality: AudioController.RecordingQuality
+    ) throws {
+        let isHighQuality = quality == .high
+        let settings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: format.sampleRate,
+            AVNumberOfChannelsKey: format.channelCount,
+            AVLinearPCMBitDepthKey: isHighQuality ? 32 : 16,
+            AVLinearPCMIsFloatKey: isHighQuality,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: fileFormat == .caf
+        ]
+        let newFile = try AVAudioFile(forWriting: url, settings: settings)
+        lock.lock()
+        file = newFile
+        lock.unlock()
+    }
+
+    func write(_ buffer: AVAudioPCMBuffer) {
+        lock.lock()
+        defer { lock.unlock() }
+        try? file?.write(from: buffer)
+    }
+
+    func stop() {
+        lock.lock()
+        file = nil
+        lock.unlock()
     }
 }
 
