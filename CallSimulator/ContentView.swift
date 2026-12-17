@@ -417,8 +417,8 @@ private struct SettingsView: View {
                 RecordingSettingsSection(audio: manager.audio)
                 PlaybackSettingsSection()
                 Section("Lưu ý") {
-                    Text("Automatic dùng microphone của audio route hiện tại. Khi Head Unit kết nối bằng Bluetooth HFP, tên thiết bị sẽ xuất hiện trong danh sách Input.")
-                    Text("Đổi input hoặc audio route trong lúc thu sẽ dừng và lưu file hiện tại để tránh hỏng bản ghi.")
+                    Text("Recording luôn dùng microphone của audio route hiện tại: iPhone hoặc Head Unit qua Bluetooth HFP.")
+                    Text("Đổi audio route trong lúc thu sẽ dừng và lưu file hiện tại để tránh hỏng bản ghi.")
                 }
             }
             .navigationTitle("Settings")
@@ -465,26 +465,13 @@ private struct RecordingSettingsSection: View {
 
     var body: some View {
         Section("Recording") {
-            Toggle("Cho phép thu âm", isOn: Binding(
+            Toggle("Thu âm cuộc gọi", isOn: Binding(
                 get: { audio.recordingEnabled },
                 set: { audio.setRecordingEnabled($0) }
             ))
-            Toggle("Tự động thu khi kết nối", isOn: Binding(
-                get: { audio.autoRecordEnabled },
-                set: { audio.setAutoRecordEnabled($0) }
-            ))
-            .disabled(!audio.recordingEnabled)
-
-            Picker("Input", selection: Binding(
-                get: { audio.preferredInputID },
-                set: { audio.setPreferredInput($0) }
-            )) {
-                ForEach(audio.availableInputs) { input in
-                    Text(input.name).tag(input.id)
-                }
-            }
-            .disabled(!audio.recordingEnabled)
-
+            Text("Khi bật, app tự động thu input của audio route hiện tại và lưu file khi cuộc gọi kết thúc.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
             Picker("Định dạng", selection: Binding(
                 get: { audio.recordingFormat },
                 set: { audio.setRecordingFormat($0) }
@@ -504,7 +491,6 @@ private struct RecordingSettingsSection: View {
                 }
             }
             .disabled(!audio.recordingEnabled || audio.isRecording)
-
         }
     }
 }

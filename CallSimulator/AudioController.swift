@@ -3,11 +3,6 @@ import Combine
 
 @MainActor
 final class AudioController: NSObject, ObservableObject {
-    struct InputOption: Identifiable, Hashable {
-        let id: String
-        let name: String
-    }
-
     enum RecordingFormat: String, CaseIterable, Identifiable {
         case caf
         case wav
@@ -36,10 +31,7 @@ final class AudioController: NSObject, ObservableObject {
     @Published private(set) var isRecording = false
     @Published private(set) var recordingURL: URL?
     @Published private(set) var recordingDescription = "Chưa có bản ghi"
-    @Published private(set) var availableInputs: [InputOption] = [InputOption(id: "automatic", name: "Automatic")]
-    @Published private(set) var preferredInputID: String
     @Published private(set) var recordingEnabled: Bool
-    @Published private(set) var autoRecordEnabled: Bool
     @Published private(set) var recordingFormat: RecordingFormat
     @Published private(set) var recordingQuality: RecordingQuality
     @Published private(set) var isSpeakerEnabled = false
@@ -60,8 +52,6 @@ final class AudioController: NSObject, ObservableObject {
 
     private enum SettingKey {
         static let recordingEnabled = "recording.enabled"
-        static let autoRecordEnabled = "recording.auto"
-        static let preferredInputID = "recording.preferredInputID"
         static let format = "recording.format"
         static let quality = "recording.quality"
     }
@@ -72,8 +62,6 @@ final class AudioController: NSObject, ObservableObject {
             defaults.set(true, forKey: SettingKey.recordingEnabled)
         }
         recordingEnabled = defaults.bool(forKey: SettingKey.recordingEnabled)
-        autoRecordEnabled = defaults.bool(forKey: SettingKey.autoRecordEnabled)
-        preferredInputID = defaults.string(forKey: SettingKey.preferredInputID) ?? "automatic"
         recordingFormat = RecordingFormat(rawValue: defaults.string(forKey: SettingKey.format) ?? "caf") ?? .caf
         recordingQuality = RecordingQuality(rawValue: defaults.string(forKey: SettingKey.quality) ?? "standard") ?? .standard
         super.init()
@@ -110,7 +98,6 @@ final class AudioController: NSObject, ObservableObject {
         )
         try session.setPreferredSampleRate(48_000)
         try session.setPreferredIOBufferDuration(0.01)
-        refreshAvailableInputs()
         refreshRoute()
     }
 
@@ -125,12 +112,10 @@ final class AudioController: NSObject, ObservableObject {
         // Speaker is only forced after the person taps the Speaker button.
         try session.overrideOutputAudioPort(.none)
         shouldBeActive = true
-        refreshAvailableInputs()
-        try applyPreferredInput()
         try startEngine()
         isAudioActive = true
         refreshRoute()
-        if recordingEnabled, autoRecordEnabled {
+        if recordingEnabled {
             startRecording()
         }
     }
@@ -184,8 +169,9 @@ final class AudioController: NSObject, ObservableObject {
             )
             let formatter = DateFormatter()
             formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
-            let fileExtension = recordingFormat.rawValue
-            let url = directory.appendingPathComponent("Call-uplink_\(formatter.string(from: Date())).\(fileExtension)")
+            let url = directory.appendingPathComponent(
+                "Call-uplink_\(formatter.string(from: Date())).\(recordingFormat.rawValue)"
+            )
             try recordingSink.start(
                 url: url,
                 format: inputFormat,
@@ -216,11 +202,6 @@ final class AudioController: NSObject, ObservableObject {
         if !enabled { stopRecording() }
     }
 
-    func setAutoRecordEnabled(_ enabled: Bool) {
-        autoRecordEnabled = enabled
-        UserDefaults.standard.set(enabled, forKey: SettingKey.autoRecordEnabled)
-    }
-
     func setRecordingFormat(_ format: RecordingFormat) {
         recordingFormat = format
         UserDefaults.standard.set(format.rawValue, forKey: SettingKey.format)
@@ -229,20 +210,6 @@ final class AudioController: NSObject, ObservableObject {
     func setRecordingQuality(_ quality: RecordingQuality) {
         recordingQuality = quality
         UserDefaults.standard.set(quality.rawValue, forKey: SettingKey.quality)
-    }
-
-    func setPreferredInput(_ id: String) {
-        preferredInputID = id
-        UserDefaults.standard.set(id, forKey: SettingKey.preferredInputID)
-        guard isAudioActive else { return }
-        do {
-            if isRecording { stopRecording() }
-            try applyPreferredInput()
-            refreshRoute()
-            scheduleEngineRestart()
-        } catch {
-            recordingDescription = "Không thể chọn input: \(error.localizedDescription)"
-        }
     }
 
     private func scheduleEngineRestart() {
@@ -336,35 +303,12 @@ final class AudioController: NSObject, ObservableObject {
         let outputs = route.outputs.map(\.portName).joined(separator: ", ")
         isSpeakerEnabled = route.outputs.contains { $0.portType == .builtInSpeaker }
         routeDescription = "In: \(inputs.isEmpty ? "—" : inputs) • Out: \(outputs.isEmpty ? "—" : outputs)"
-        refreshAvailableInputs()
     }
 
     private func currentInputName() -> String {
         AVAudioSession.sharedInstance().currentRoute.inputs.first?.portName ?? "Microphone"
     }
 
-    private func refreshAvailableInputs() {
-        let inputs = AVAudioSession.sharedInstance().availableInputs ?? []
-        var options = [InputOption(id: "automatic", name: "Automatic (theo audio route)")]
-        options.append(contentsOf: inputs.map { InputOption(id: $0.uid, name: $0.portName) })
-        availableInputs = options
-        if preferredInputID != "automatic", !options.contains(where: { $0.id == preferredInputID }) {
-            recordingDescription = "Input đã chọn chưa được kết nối; đang dùng Automatic"
-        }
-    }
-
-    private func applyPreferredInput() throws {
-        let session = AVAudioSession.sharedInstance()
-        guard preferredInputID != "automatic" else {
-            try session.setPreferredInput(nil)
-            return
-        }
-        guard let input = session.availableInputs?.first(where: { $0.uid == preferredInputID }) else {
-            try session.setPreferredInput(nil)
-            return
-        }
-        try session.setPreferredInput(input)
-    }
 }
 
 extension Notification.Name {
