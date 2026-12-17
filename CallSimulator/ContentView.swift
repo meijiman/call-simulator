@@ -371,7 +371,6 @@ private struct AudioDiagnosticsView: View {
             ProgressView(value: Double(audio.microphoneLevel)) {
                 Text("Microphone uplink")
             }
-            Toggle("Phát test tone 440 Hz", isOn: $audio.isToneEnabled)
             Text(audio.recordingDescription)
                 .font(.caption)
                 .foregroundStyle(audio.isRecording ? Color.red : Color.secondary)
@@ -387,6 +386,7 @@ private struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                CallSimulationSettingsSection(audio: manager.audio)
                 RecordingSettingsSection(audio: manager.audio)
                 PlaybackSettingsSection()
                 Section("Lưu ý") {
@@ -395,6 +395,19 @@ private struct SettingsView: View {
                 }
             }
             .navigationTitle("Settings")
+        }
+    }
+}
+
+private struct CallSimulationSettingsSection: View {
+    @ObservedObject var audio: AudioController
+
+    var body: some View {
+        Section("Call Simulation") {
+            Toggle("Phát âm thanh mô phỏng", isOn: $audio.isToneEnabled)
+            Text("Phát test tone 440 Hz để mô phỏng giọng nói hoặc âm thanh nhận được từ người ở đầu dây bên kia. Dùng tùy chọn này để kiểm tra đường downlink từ cuộc gọi tới loa iPhone hoặc Head Unit.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 }

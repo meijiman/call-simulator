@@ -36,7 +36,10 @@ final class AudioController: NSObject, ObservableObject {
     @Published private(set) var recordingQuality: RecordingQuality
     @Published private(set) var isSpeakerEnabled = false
     @Published var isToneEnabled = true {
-        didSet { updateToneVolume() }
+        didSet {
+            UserDefaults.standard.set(isToneEnabled, forKey: SettingKey.toneEnabled)
+            updateToneVolume()
+        }
     }
     @Published var isMuted = false {
         didSet { engine.inputNode.volume = isMuted ? 0 : 1 }
@@ -55,6 +58,7 @@ final class AudioController: NSObject, ObservableObject {
         static let recordingEnabled = "recording.enabled"
         static let format = "recording.format"
         static let quality = "recording.quality"
+        static let toneEnabled = "simulation.toneEnabled"
     }
 
     override init() {
@@ -62,9 +66,13 @@ final class AudioController: NSObject, ObservableObject {
         if defaults.object(forKey: SettingKey.recordingEnabled) == nil {
             defaults.set(true, forKey: SettingKey.recordingEnabled)
         }
+        if defaults.object(forKey: SettingKey.toneEnabled) == nil {
+            defaults.set(true, forKey: SettingKey.toneEnabled)
+        }
         recordingEnabled = defaults.bool(forKey: SettingKey.recordingEnabled)
         recordingFormat = RecordingFormat(rawValue: defaults.string(forKey: SettingKey.format) ?? "caf") ?? .caf
         recordingQuality = RecordingQuality(rawValue: defaults.string(forKey: SettingKey.quality) ?? "standard") ?? .standard
+        isToneEnabled = defaults.bool(forKey: SettingKey.toneEnabled)
         super.init()
         engine.attach(toneNode)
         NotificationCenter.default.addObserver(
