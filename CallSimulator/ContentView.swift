@@ -1,7 +1,9 @@
-import AVKit
+import AVFoundation
 import SwiftUI
 
 struct RootView: View {
+    @EnvironmentObject private var manager: CallManager
+
     var body: some View {
         TabView {
             ContentView()
@@ -13,6 +15,71 @@ struct RootView: View {
             SettingsView()
                 .tabItem { Label("Settings", systemImage: "gearshape.fill") }
         }
+        .fullScreenCover(isPresented: Binding(
+            get: { manager.call?.direction == .outgoing },
+            set: { _ in }
+        )) {
+            OutgoingCallView(manager: manager, audio: manager.audio)
+                .interactiveDismissDisabled()
+        }
+    }
+}
+private struct OutgoingCallView: View {
+    @ObservedObject var manager: CallManager
+    @ObservedObject var audio: AudioController
+
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [Color(red: 0.15, green: 0.17, blue: 0.21), .black],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                VStack(spacing: 8) {
+                    Text(manager.call?.name ?? "Audio Test")
+                        .font(.system(size: 34, weight: .medium))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    outgoingCallStatus
+                        .font(.callout.monospacedDigit())
+                        .foregroundStyle(.white.opacity(0.72))
+                }
+                .padding(.top, 58)
+
+                Spacer()
+
+                AudioDiagnosticsView(audio: audio)
+                    .colorScheme(.dark)
+
+                Text("Mở Dynamic Island hoặc thanh trạng thái để dùng điều khiển cuộc gọi của iOS.")
+                    .font(.footnote)
+                    .foregroundStyle(.white.opacity(0.65))
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 14)
+
+                Spacer()
+            }
+            .padding(.horizontal, 20)
+        }
+    }
+
+    @ViewBuilder
+    private var outgoingCallStatus: some View {
+        if let startedAt = manager.call?.startedAt {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                Text(duration(from: startedAt, to: context.date))
+            }
+        } else {
+            Text(manager.call?.phase.rawValue ?? "Đang gọi…")
+        }
+    }
+
+    private func duration(from start: Date, to end: Date) -> String {
+        let seconds = max(0, Int(end.timeIntervalSince(start)))
+        return String(format: "%02d:%02d", seconds / 60, seconds % 60)
     }
 }
 
@@ -425,8 +492,6 @@ struct ContentView: View {
                     statusCard
                     if manager.call == nil {
                         setupCard
-                    } else {
-                        ActiveCallControls(audio: manager.audio)
                     }
                     AudioDiagnosticsView(audio: manager.audio)
                 }
@@ -482,48 +547,6 @@ struct ContentView: View {
     private var errorBinding: Binding<Bool> {
         Binding(get: { manager.errorMessage != nil }, set: { if !$0 { manager.clearError() } })
     }
-}
-
-private struct ActiveCallControls: View {
-    @EnvironmentObject private var manager: CallManager
-    @ObservedObject var audio: AudioController
-
-    var body: some View {
-        VStack(spacing: 16) {
-            HStack(spacing: 24) {
-                controlButton(title: "Mute", icon: audio.isMuted ? "mic.slash.fill" : "mic.fill", active: audio.isMuted) {
-                    manager.setMuted(!audio.isMuted)
-                }
-                VStack(spacing: 8) {
-                    AVRoutePickerViewRepresentable()
-                        .frame(width: 52, height: 52)
-                    Text("Audio route").font(.caption)
-                }
-                controlButton(title: "Speaker", icon: "speaker.wave.2.fill", active: audio.isSpeakerEnabled) {
-                    try? audio.setSpeaker(!audio.isSpeakerEnabled)
-                }
-            }
-            Button(role: .destructive) { manager.endCall() } label: {
-                Label("Kết thúc", systemImage: "phone.down.fill")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(.red)
-        }
-    }
-
-    private func controlButton(title: String, icon: String, active: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 8) {
-                Image(systemName: icon).font(.title2).frame(width: 52, height: 52)
-                    .background(active ? Color.accentColor : Color.secondary.opacity(0.15), in: Circle())
-                    .foregroundStyle(active ? .white : .primary)
-                Text(title).font(.caption)
-            }
-        }
-        .buttonStyle(.plain)
-    }
-
 }
 
 private struct AudioDiagnosticsView: View {
@@ -632,14 +655,4 @@ private struct RecordingSettingsSection: View {
             .disabled(!audio.recordingEnabled || audio.isRecording)
         }
     }
-}
-
-private struct AVRoutePickerViewRepresentable: UIViewRepresentable {
-    func makeUIView(context: Context) -> AVRoutePickerView {
-        let view = AVRoutePickerView()
-        view.prioritizesVideoDevices = false
-        view.activeTintColor = .systemBlue
-        return view
-    }
-    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
 }
