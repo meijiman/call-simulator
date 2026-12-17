@@ -28,21 +28,6 @@ private struct RecordingItem: Identifiable {
     }
 }
 
-private enum PlaybackRoutePreference: String, CaseIterable, Identifiable {
-    case automatic
-    case speaker
-    case receiver
-
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .automatic: return "Automatic"
-        case .speaker: return "iPhone Speaker"
-        case .receiver: return "iPhone Receiver"
-        }
-    }
-}
-
 private enum PlaybackGain: String, CaseIterable, Identifiable {
     case normal
     case boost
@@ -253,21 +238,9 @@ private final class RecordingPlayer: ObservableObject {
 
     private func configurePlaybackSession() throws {
         let session = AVAudioSession.sharedInstance()
-        let rawValue = UserDefaults.standard.string(forKey: "playback.route") ?? PlaybackRoutePreference.automatic.rawValue
-        let preference = PlaybackRoutePreference(rawValue: rawValue) ?? .automatic
-        switch preference {
-        case .automatic:
-            try session.setCategory(.playback, mode: .default)
-            try session.setActive(true)
-        case .speaker:
-            try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP])
-            try session.setActive(true)
-            try session.overrideOutputAudioPort(.speaker)
-        case .receiver:
-            try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetoothHFP])
-            try session.setActive(true)
-            try session.overrideOutputAudioPort(.none)
-        }
+        try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
+        try session.setActive(true)
+        try session.overrideOutputAudioPort(.speaker)
     }
 }
 
@@ -427,33 +400,16 @@ private struct SettingsView: View {
 }
 
 private struct PlaybackSettingsSection: View {
-    @AppStorage("playback.route") private var route = PlaybackRoutePreference.automatic.rawValue
     @AppStorage("playback.gain") private var gain = PlaybackGain.normal.rawValue
 
     var body: some View {
         Section("Playback") {
-            Picker("Audio route", selection: $route) {
-                ForEach(PlaybackRoutePreference.allCases) { preference in
-                    Text(preference.title).tag(preference.rawValue)
-                }
-            }
             Picker("Playback gain", selection: $gain) {
                 ForEach(PlaybackGain.allCases) { option in
                     Text(option.title).tag(option.rawValue)
                 }
             }
-            HStack {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Bluetooth / HU / AirPlay")
-                    Text("Chọn bằng bảng route của iOS")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                AVRoutePickerViewRepresentable()
-                    .frame(width: 44, height: 44)
-            }
-            Text("Automatic là mặc định và sử dụng output hệ thống đang chọn.")
+            Text("Bản ghi luôn phát qua loa ngoài iPhone để kiểm tra nhanh âm thanh đã thu.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
