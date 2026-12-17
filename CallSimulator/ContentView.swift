@@ -274,14 +274,17 @@ private final class RecordingPlayer: ObservableObject {
 struct ContentView: View {
     @EnvironmentObject private var manager: CallManager
     @State private var callerName = "Audio Test"
-    @State private var speakerEnabled = false
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 20) {
                     statusCard
-                    if manager.call == nil { setupCard } else { activeControls }
+                    if manager.call == nil {
+                        setupCard
+                    } else {
+                        ActiveCallControls(audio: manager.audio)
+                    }
                     AudioDiagnosticsView(audio: manager.audio)
                 }
                 .padding()
@@ -333,20 +336,28 @@ struct ContentView: View {
         }
     }
 
-    private var activeControls: some View {
+    private var errorBinding: Binding<Bool> {
+        Binding(get: { manager.errorMessage != nil }, set: { if !$0 { manager.clearError() } })
+    }
+}
+
+private struct ActiveCallControls: View {
+    @EnvironmentObject private var manager: CallManager
+    @ObservedObject var audio: AudioController
+
+    var body: some View {
         VStack(spacing: 16) {
             HStack(spacing: 24) {
-                controlButton(title: "Mute", icon: manager.audio.isMuted ? "mic.slash.fill" : "mic.fill", active: manager.audio.isMuted) {
-                    manager.setMuted(!manager.audio.isMuted)
+                controlButton(title: "Mute", icon: audio.isMuted ? "mic.slash.fill" : "mic.fill", active: audio.isMuted) {
+                    manager.setMuted(!audio.isMuted)
                 }
                 VStack(spacing: 8) {
                     AVRoutePickerViewRepresentable()
                         .frame(width: 52, height: 52)
                     Text("Audio route").font(.caption)
                 }
-                controlButton(title: "Speaker", icon: "speaker.wave.2.fill", active: speakerEnabled) {
-                    speakerEnabled.toggle()
-                    try? manager.audio.setSpeaker(speakerEnabled)
+                controlButton(title: "Speaker", icon: "speaker.wave.2.fill", active: audio.isSpeakerEnabled) {
+                    try? audio.setSpeaker(!audio.isSpeakerEnabled)
                 }
             }
             Button(role: .destructive) { manager.endCall() } label: {
@@ -370,9 +381,6 @@ struct ContentView: View {
         .buttonStyle(.plain)
     }
 
-    private var errorBinding: Binding<Bool> {
-        Binding(get: { manager.errorMessage != nil }, set: { if !$0 { manager.clearError() } })
-    }
 }
 
 private struct AudioDiagnosticsView: View {

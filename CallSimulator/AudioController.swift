@@ -42,6 +42,7 @@ final class AudioController: NSObject, ObservableObject {
     @Published private(set) var autoRecordEnabled: Bool
     @Published private(set) var recordingFormat: RecordingFormat
     @Published private(set) var recordingQuality: RecordingQuality
+    @Published private(set) var isSpeakerEnabled = false
     @Published var isToneEnabled = true {
         didSet { updateToneVolume() }
     }
@@ -120,6 +121,8 @@ final class AudioController: NSObject, ObservableObject {
         // Speaker) cannot leak into a new call.
         try configureSession()
         try session.setActive(true)
+        // Match the Phone app: let iOS choose Receiver, Bluetooth, or CarPlay.
+        // Speaker is only forced after the person taps the Speaker button.
         try session.overrideOutputAudioPort(.none)
         shouldBeActive = true
         refreshAvailableInputs()
@@ -152,6 +155,7 @@ final class AudioController: NSObject, ObservableObject {
 
     func setSpeaker(_ enabled: Bool) throws {
         try AVAudioSession.sharedInstance().overrideOutputAudioPort(enabled ? .speaker : .none)
+        isSpeakerEnabled = enabled
         refreshRoute()
         scheduleEngineRestart()
     }
@@ -330,6 +334,7 @@ final class AudioController: NSObject, ObservableObject {
         let route = AVAudioSession.sharedInstance().currentRoute
         let inputs = route.inputs.map(\.portName).joined(separator: ", ")
         let outputs = route.outputs.map(\.portName).joined(separator: ", ")
+        isSpeakerEnabled = route.outputs.contains { $0.portType == .builtInSpeaker }
         routeDescription = "In: \(inputs.isEmpty ? "—" : inputs) • Out: \(outputs.isEmpty ? "—" : outputs)"
         refreshAvailableInputs()
     }
