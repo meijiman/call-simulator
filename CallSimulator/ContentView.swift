@@ -19,67 +19,10 @@ struct RootView: View {
             get: { manager.call?.direction == .outgoing },
             set: { _ in }
         )) {
-            OutgoingCallView(manager: manager, audio: manager.audio)
+            ContentView()
+                .environmentObject(manager)
                 .interactiveDismissDisabled()
         }
-    }
-}
-private struct OutgoingCallView: View {
-    @ObservedObject var manager: CallManager
-    @ObservedObject var audio: AudioController
-
-    var body: some View {
-        ZStack {
-            LinearGradient(
-                colors: [Color(red: 0.15, green: 0.17, blue: 0.21), .black],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea()
-
-            VStack(spacing: 0) {
-                VStack(spacing: 8) {
-                    Text(manager.call?.name ?? "Audio Test")
-                        .font(.system(size: 34, weight: .medium))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                    outgoingCallStatus
-                        .font(.callout.monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.72))
-                }
-                .padding(.top, 58)
-
-                Spacer()
-
-                AudioDiagnosticsView(audio: audio)
-                    .colorScheme(.dark)
-
-                Text("Mở Dynamic Island hoặc thanh trạng thái để dùng điều khiển cuộc gọi của iOS.")
-                    .font(.footnote)
-                    .foregroundStyle(.white.opacity(0.65))
-                    .multilineTextAlignment(.center)
-                    .padding(.top, 14)
-
-                Spacer()
-            }
-            .padding(.horizontal, 20)
-        }
-    }
-
-    @ViewBuilder
-    private var outgoingCallStatus: some View {
-        if let startedAt = manager.call?.startedAt {
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                Text(duration(from: startedAt, to: context.date))
-            }
-        } else {
-            Text(manager.call?.phase.rawValue ?? "Đang gọi…")
-        }
-    }
-
-    private func duration(from start: Date, to end: Date) -> String {
-        let seconds = max(0, Int(end.timeIntervalSince(start)))
-        return String(format: "%02d:%02d", seconds / 60, seconds % 60)
     }
 }
 
@@ -483,7 +426,7 @@ private final class RecordingPlayer: ObservableObject {
 
 struct ContentView: View {
     @EnvironmentObject private var manager: CallManager
-    @State private var callerName = "Audio Test"
+    @AppStorage("simulation.callerName") private var callerName = "Audio Test"
 
     var body: some View {
         NavigationStack {
@@ -524,8 +467,6 @@ struct ContentView: View {
 
     private var setupCard: some View {
         VStack(spacing: 14) {
-            TextField("Tên người gọi", text: $callerName)
-                .textFieldStyle(.roundedBorder)
             Button { manager.startOutgoing(name: callerName) } label: {
                 Label("Bắt đầu cuộc gọi đi", systemImage: "phone.arrow.up.right.fill")
                     .frame(maxWidth: .infinity)
@@ -594,9 +535,11 @@ private struct SettingsView: View {
 
 private struct CallSimulationSettingsSection: View {
     @ObservedObject var audio: AudioController
+    @AppStorage("simulation.callerName") private var callerName = "Audio Test"
 
     var body: some View {
         Section("Call Simulation") {
+            TextField("Tên người gọi", text: $callerName)
             Toggle("Phát âm thanh mô phỏng", isOn: $audio.isToneEnabled)
             Text("Phát test tone 440 Hz để mô phỏng giọng nói hoặc âm thanh nhận được từ người ở đầu dây bên kia. Dùng tùy chọn này để kiểm tra đường downlink từ cuộc gọi tới loa iPhone hoặc Head Unit.")
                 .font(.caption)
