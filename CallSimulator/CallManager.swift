@@ -5,11 +5,13 @@ import Combine
 @MainActor
 final class CallManager: NSObject, ObservableObject {
     @Published private(set) var call: SimulatedCall?
+    @Published private(set) var recentCalls: [RecentCall] = []
     @Published private(set) var errorMessage: String?
     let audio = AudioController()
 
     private let controller = CXCallController()
     private let provider: CXProvider
+    private let recentCallsKey = "calls.recents"
 
     override init() {
         let configuration = CXProviderConfiguration(localizedName: "Call Simulator")
@@ -20,6 +22,7 @@ final class CallManager: NSObject, ObservableObject {
         configuration.includesCallsInRecents = false
         provider = CXProvider(configuration: configuration)
         super.init()
+        loadRecentCalls()
         provider.setDelegate(self, queue: nil)
         do { try audio.configureSession() } catch { errorMessage = error.localizedDescription }
     }
@@ -64,6 +67,16 @@ final class CallManager: NSObject, ObservableObject {
 
     func clearError() { errorMessage = nil }
 
+    func callRecent(_ recent: RecentCall) {
+        startOutgoing(name: recent.name)
+    }
+
+    func deleteRecents(at offsets: IndexSet, from displayedCalls: [RecentCall]) {
+        let ids = offsets.map { displayedCalls[$0].id }
+        recentCalls.removeAll { ids.contains($0.id) }
+        saveRecentCalls()
+    }
+
     private func normalized(_ name: String) -> String {
         let value = name.trimmingCharacters(in: .whitespacesAndNewlines)
         return value.isEmpty ? "Audio Test" : value
@@ -80,6 +93,32 @@ final class CallManager: NSObject, ObservableObject {
     private func fail(_ error: Error) {
         errorMessage = error.localizedDescription
         call = nil
+    }
+
+    private func addToRecents(_ simulatedCall: SimulatedCall) {
+        guard !recentCalls.contains(where: { $0.id == simulatedCall.id }) else { return }
+        let recent = RecentCall(
+            id: simulatedCall.id,
+            name: simulatedCall.name,
+            direction: simulatedCall.direction,
+            date: simulatedCall.startedAt ?? Date(),
+            wasMissed: simulatedCall.direction == .incoming && simulatedCall.phase == .ringing
+        )
+        recentCalls.insert(recent, at: 0)
+        recentCalls = Array(recentCalls.prefix(100))
+        saveRecentCalls()
+    }
+
+    private func saveRecentCalls() {
+        if let data = try? JSONEncoder().encode(recentCalls) {
+            UserDefaults.standard.set(data, forKey: recentCallsKey)
+        }
+    }
+
+    private func loadRecentCalls() {
+        guard let data = UserDefaults.standard.data(forKey: recentCallsKey),
+              let saved = try? JSONDecoder().decode([RecentCall].self, from: data) else { return }
+        recentCalls = saved.sorted { $0.date > $1.date }
     }
 }
 
@@ -112,6 +151,7 @@ extension CallManager: CXProviderDelegate {
 
     nonisolated func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
         Task { @MainActor in
+            if let currentCall = call { addToRecents(currentCall) }
             call?.phase = .ended
             audio.deactivate()
             action.fulfill()

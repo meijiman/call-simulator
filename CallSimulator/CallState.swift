@@ -1,6 +1,6 @@
 import Foundation
 
-enum CallDirection: String {
+enum CallDirection: String, Codable {
     case incoming = "Cuộc gọi đến"
     case outgoing = "Cuộc gọi đi"
 }
@@ -19,4 +19,14 @@ struct SimulatedCall: Identifiable {
     var name: String
     var phase: CallPhase
     var startedAt: Date?
+}
+
+struct RecentCall: Identifiable, Codable {
+    let id: UUID
+    let name: String
+    let direction: CallDirection
+    let date: Date
+    let wasMissed: Bool?
+
+    var isMissed: Bool { wasMissed ?? false }
 }

@@ -6,10 +6,180 @@ struct RootView: View {
         TabView {
             ContentView()
                 .tabItem { Label("Calls", systemImage: "phone.fill") }
+            RecentsView()
+                .tabItem { Label("Recents", systemImage: "clock.fill") }
             RecordingsView()
                 .tabItem { Label("Recordings", systemImage: "waveform.circle.fill") }
             SettingsView()
                 .tabItem { Label("Settings", systemImage: "gearshape.fill") }
+        }
+    }
+}
+
+private struct RecentsView: View {
+    private enum Filter: String, CaseIterable, Identifiable {
+        case all = "All"
+        case missed = "Missed"
+        var id: String { rawValue }
+    }
+
+    @EnvironmentObject private var manager: CallManager
+    @State private var filter: Filter = .all
+    @State private var selectedRecent: RecentCall?
+
+    private var displayedCalls: [RecentCall] {
+        switch filter {
+        case .all: return manager.recentCalls
+        case .missed: return manager.recentCalls.filter(\.isMissed)
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                Picker("Recents filter", selection: $filter) {
+                    ForEach(Filter.allCases) { filter in
+                        Text(filter.rawValue).tag(filter)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .frame(maxWidth: 220)
+                .padding(.vertical, 8)
+
+                if displayedCalls.isEmpty {
+                    VStack(spacing: 12) {
+                        Spacer()
+                        Text(filter == .missed ? "No Missed Calls" : "No Recents")
+                            .font(.title3.bold())
+                        Text(filter == .missed
+                             ? "Missed calls will appear here."
+                             : "Your simulated call history will appear here.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                        Spacer()
+                    }
+                    .padding()
+                } else {
+                    List {
+                        ForEach(displayedCalls) { recent in
+                            HStack(spacing: 10) {
+                                Button {
+                                    manager.callRecent(recent)
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: recent.direction == .incoming
+                                              ? "phone.arrow.down.left"
+                                              : "phone.arrow.up.right")
+                                            .font(.footnote.weight(.semibold))
+                                            .foregroundStyle(recent.isMissed ? Color.red : Color.secondary)
+                                            .frame(width: 20)
+
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text(recent.name)
+                                                .font(.body.weight(.semibold))
+                                                .foregroundStyle(recent.isMissed ? Color.red : Color.primary)
+                                                .lineLimit(1)
+                                            Text("Call Simulator Audio")
+                                                .font(.subheadline)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        Spacer()
+                                        Text(recentDateLabel(recent.date))
+                                            .font(.subheadline)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(manager.call != nil)
+
+                                Button {
+                                    selectedRecent = recent
+                                } label: {
+                                    Image(systemName: "info.circle")
+                                        .font(.title3)
+                                        .foregroundStyle(.blue)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Call information")
+                            }
+                            .padding(.vertical, 3)
+                        }
+                        .onDelete { offsets in
+                            manager.deleteRecents(at: offsets, from: displayedCalls)
+                        }
+                    }
+                    .listStyle(.plain)
+                }
+            }
+            .navigationTitle("Recents")
+            .navigationBarTitleDisplayMode(.large)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    EditButton()
+                        .disabled(displayedCalls.isEmpty)
+                }
+            }
+            .sheet(item: $selectedRecent) { recent in
+                RecentCallInfoView(recent: recent) {
+                    selectedRecent = nil
+                    manager.callRecent(recent)
+                }
+            }
+        }
+    }
+
+    private func recentDateLabel(_ date: Date) -> String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(date) {
+            return date.formatted(date: .omitted, time: .shortened)
+        }
+        if calendar.isDateInYesterday(date) {
+            return "Yesterday"
+        }
+        return date.formatted(.dateTime.month(.defaultDigits).day())
+    }
+}
+
+private struct RecentCallInfoView: View {
+    let recent: RecentCall
+    let callBack: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 18) {
+                Image(systemName: "person.crop.circle.fill")
+                    .font(.system(size: 82))
+                    .foregroundStyle(.secondary)
+                Text(recent.name)
+                    .font(.title2.bold())
+                Button(action: callBack) {
+                    VStack(spacing: 6) {
+                        Image(systemName: "phone.fill")
+                            .font(.title2)
+                        Text("call").font(.caption)
+                    }
+                    .frame(width: 72, height: 62)
+                }
+                .buttonStyle(.bordered)
+
+                Form {
+                    LabeledContent("Direction", value: recent.direction.rawValue)
+                    LabeledContent("Date", value: recent.date.formatted(date: .long, time: .shortened))
+                    LabeledContent("Service", value: "Call Simulator Audio")
+                }
+                .scrollContentBackground(.hidden)
+            }
+            .padding(.top, 24)
+            .navigationTitle("Call Info")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
         }
     }
 }
