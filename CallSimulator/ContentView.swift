@@ -12,7 +12,7 @@ struct ContentView: View {
                 VStack(spacing: 20) {
                     statusCard
                     if manager.call == nil { setupCard } else { activeControls }
-                    audioCard
+                    AudioDiagnosticsView(audio: manager.audio)
                 }
                 .padding()
             }
@@ -88,25 +88,6 @@ struct ContentView: View {
         }
     }
 
-    private var audioCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label("Audio diagnostics", systemImage: "waveform")
-                .font(.headline)
-            Text(manager.audio.routeDescription)
-                .font(.footnote.monospaced())
-                .foregroundStyle(.secondary)
-            ProgressView(value: Double(manager.audio.microphoneLevel)) {
-                Text("Microphone uplink")
-            }
-            Toggle("Phát test tone 440 Hz", isOn: Binding(
-                get: { manager.audio.isToneEnabled },
-                set: { manager.audio.isToneEnabled = $0 }
-            ))
-        }
-        .padding()
-        .background(Color.secondary.opacity(0.09), in: RoundedRectangle(cornerRadius: 16))
-    }
-
     private func controlButton(title: String, icon: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 8) {
@@ -121,6 +102,28 @@ struct ContentView: View {
 
     private var errorBinding: Binding<Bool> {
         Binding(get: { manager.errorMessage != nil }, set: { if !$0 { manager.clearError() } })
+    }
+}
+
+private struct AudioDiagnosticsView: View {
+    @ObservedObject var audio: AudioController
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Audio diagnostics", systemImage: "waveform")
+                .font(.headline)
+            Text(audio.statusDescription)
+                .font(.footnote.bold())
+            Text(audio.routeDescription)
+                .font(.footnote.monospaced())
+                .foregroundStyle(.secondary)
+            ProgressView(value: Double(audio.microphoneLevel)) {
+                Text("Microphone uplink")
+            }
+            Toggle("Phát test tone 440 Hz", isOn: $audio.isToneEnabled)
+        }
+        .padding()
+        .background(Color.secondary.opacity(0.09), in: RoundedRectangle(cornerRadius: 16))
     }
 }
 
