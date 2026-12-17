@@ -45,6 +45,7 @@ final class AudioController: NSObject, ObservableObject {
     private let engine = AVAudioEngine()
     private let toneNode = AVAudioPlayerNode()
     private let recordingSink = RecordingSink()
+    private var recordingInputSignature: RecordingInputSignature?
     private var hasInputTap = false
     private var shouldBeActive = false
     private var isRestarting = false
@@ -179,6 +180,7 @@ final class AudioController: NSObject, ObservableObject {
                 quality: recordingQuality
             )
             recordingURL = url
+            recordingInputSignature = currentInputSignature()
             isRecording = true
             recordingDescription = "Đang thu • \(currentInputName())"
         } catch {
@@ -189,6 +191,7 @@ final class AudioController: NSObject, ObservableObject {
     func stopRecording() {
         guard isRecording else { return }
         recordingSink.stop()
+        recordingInputSignature = nil
         isRecording = false
         recordingDescription = "Đã lưu • \(recordingURL?.lastPathComponent ?? "bản ghi")"
         if let recordingURL {
@@ -214,10 +217,6 @@ final class AudioController: NSObject, ObservableObject {
 
     private func scheduleEngineRestart() {
         guard shouldBeActive, !isRestarting else { return }
-        if isRecording {
-            stopRecording()
-            recordingDescription = "Đã dừng và lưu vì audio route thay đổi"
-        }
         restartTask?.cancel()
         statusDescription = "Đang cập nhật audio route…"
         restartTask = Task { @MainActor [weak self] in
@@ -231,6 +230,13 @@ final class AudioController: NSObject, ObservableObject {
         guard !isRestarting else { return }
         isRestarting = true
         defer { isRestarting = false }
+        if isRecording,
+           let originalInput = recordingInputSignature,
+           let currentInput = currentInputSignature(),
+           originalInput != currentInput {
+            stopRecording()
+            recordingDescription = "Đã dừng và lưu vì microphone input thay đổi"
+        }
         toneNode.stop()
         engine.stop()
         if hasInputTap {
@@ -309,6 +315,22 @@ final class AudioController: NSObject, ObservableObject {
         AVAudioSession.sharedInstance().currentRoute.inputs.first?.portName ?? "Microphone"
     }
 
+    private func currentInputSignature() -> RecordingInputSignature? {
+        let format = engine.inputNode.inputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else { return nil }
+        return RecordingInputSignature(
+            portUID: AVAudioSession.sharedInstance().currentRoute.inputs.first?.uid ?? "unknown",
+            sampleRate: Int(format.sampleRate.rounded()),
+            channelCount: format.channelCount
+        )
+    }
+
+}
+
+private struct RecordingInputSignature: Equatable {
+    let portUID: String
+    let sampleRate: Int
+    let channelCount: AVAudioChannelCount
 }
 
 extension Notification.Name {
